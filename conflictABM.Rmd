@@ -13,51 +13,15 @@ knitr::opts_chunk$set(echo = TRUE)
 
 ### Life Cycle
 
-1. Pursue
-2. Initial Attacks
-3. Contingent Attacks
-4. Game
-5. Update Enmity 
+
 
 #### Pursue
 
-Agents will combine other agents' association value with their enemy likelihood to produce a score for each agent.
 
-The n number with the highest scores will be the agent's "pursuits".
-
-The n number with the lowest scores will be the agent's "enemies".
 
 #### Initial Attacks
+An agent is randomly select. They select one other agent to attack. 
 
-Agents will decide whether to attack each other agent.
-
-The probability of attack will be higher for those that the agent defined as "enemies".
-
-#### Contingent Attacks
-
-Agents will be shown all initial attacks involving the agents they pursued. 
-
-They will fill whatever triadic primitive role is available where they are grouped with their pursuit.
-
-For those that their pursuits attacked, they will complete alliance or displacement.
-
-For those that attacked their pursuits, they will complete defense or generalization.
-
-Which of the two they complete depends on which is available. No double attacks (same attack from Intial Attacks round) are permitted. If one triad already exists from the Initial Attacks round, the other primitive will be completed. If both already exist, nothing happens. If neither exists, one is randomly selected.
-
-#### Game
-
-
-#### Update Enmity
-
-Agents will update the likelihood that each other agent is their enemy based on the previous attacks. 
-
-
-
-All agents make their initial attacks.
-Then each agent will make their contingent attack. They will look at who their pursuits attacked/were attacked by,
-and then attack/get attacked by them. When this happens, the pursued agent will be notified...
-But then what if they already initially attacked? And there is no room for another attack?
 
 ```{r packages}
 
@@ -77,13 +41,13 @@ popSize = 100
 numPursuits = 3
 
 #number of rounds
-rounds = 200
+rounds = 500
 
-#probability of attacking enemy
-probAttackGroup = 0.005
+#probability of attacking group
+probAttackGroup = 0.1
 
-#probability of attacking nonenemy
-probAttackNon = 0.01
+#probability of attacking nongroup
+probAttackNon = 0.4
 
 #number of generations
 generations = 1
@@ -175,52 +139,6 @@ agentGenerate <- function(n){
 
 }
 
-
-#diff agent generate function that makes number of prims in strat equal in population
-# agentGenerate <- function(n){
-# 
-#   #agent IDs
-#   id <- c(1:n)
-# 
-#   #association value
-#   av <- round(abs(rnorm(n, mean = 50, sd = 10)), digits = 2)
-#   av <- av/100
-#   
-#   #strategy
-#   combo <- sample(tots, size = n, replace = F)
-# 
-#   #strats
-#   alliance <- NA
-#   generalization <- NA
-#   displacement <- NA
-#   defense <- NA
-# 
-#   payoff <- 0
-# 
-#   agentDF <- data.frame(id, av, combo, alliance, generalization, displacement, defense, payoff)
-#   
-#   #map each letter to its prim
-#   primMap <- c(
-#     alliance = "A",
-#     generalization = "G",
-#     displacement = "P",
-#     defense = "D"
-#   )
-#   
-#   #fill in binary prim cols based on letters in combo
-#   agentDF[names(primMap)] <-
-#     sapply(primMap, function(letter) {
-#       as.integer(grepl(letter, agentDF$combo))
-#     })
-# 
-#   #delete combo col
-#   agentDF <- agentDF[-c(3)]
-# 
-#   return(agentDF)
-# 
-# }
-
-
 #Association Matrix#
 #make association mat so that there is noise in how AVs are perceived by others
 
@@ -241,110 +159,94 @@ makeAssociationMat <- function(agentsDF, sd){
 }
 
 
-
-#Contingent Attacks#
-
-## what happens if 2 attack each other
-
-contigentAttack <- function(agent,agentDF,pursuitMatrix,attackMatrix) {
+#Choose Victim#
+#agent evaluates option from pool & selects someone to attack
+chooseVictim <- function(attackerAgent, agentsDF, groupishMatrix, associationMatrix){
   
-    #pull the agents' pursuers
-    pursuers <- which(pursuitMatrix[, agent] == 1)
-    
-    #pull focal agents' attackers
-    attackers <- which(attackMatrix[, agent] == 1)
-    
-    #pull focal agents' victims
-    victims <- which(attackMatrix[agent, ] == 1)
-    
-    #make new matrix for focal agent
-    focalAttackMatrix <- attackMatrix
-    
-    #loop though pursuers and let them contingently attack
-    for (p in 1:length(pursuers)) {
-      
-      #grab pursuer
-      pursuer <- pursuers[p]
-      
-      #remove self, in case agent was attacked by/attacked the agent they pursued
-      victims <- victims[victims != p]
-      attackers <- attackers[attackers != p]
-      
-      if (length(victims > 0)) {
-        
-        #loop through each victim
-        for (i in 1:length(victims)) {
-          
-          #get the ID of the victim
-          vic = victims[i]
-          
-          #if the agent already attacked that victim...
-          if (attackMatrix[pursuer, vic] %in% c(1, 2) &
-              attackMatrix[vic, pursuer] == 0) {
-            
-            #that victim will attack the agent
-            focalAttackMatrix[vic, pursuer] <- 2
-            
-            #if the agent was already attacked by that victim...
-          } else if (attackMatrix[pursuer, vic] == 0 &
-                     attackMatrix[vic, pursuer] %in% c(1, 2)) {
-            
-            #then agent will attack the victim
-            focalAttackMatrix[pursuer, vic] <- 2
-            
-            #if there were no attacks between them
-          } else if (attackMatrix[pursuer, vic] == 0 &
-                     attackMatrix[vic, pursuer] == 0) {
-            
-            #randomly choose which will happen
-            ifelse(rbinom(1, 1, 0.5) == 0,
-                   focalAttackMatrix[vic, pursuer] <- 2,
-                   focalAttackMatrix[agent, vic] <- 2)
-            
+  #pull agent's association value
+  attackerAV <- agentsDF$av[attackerAgent]
+  
+  #pull the groupish probabilities toward other agents
+  groupVals <- groupishMatrix[attackerAgent,]
+  
+  #pull others' association values from the perspective of a
+  assocVals <- associationMatrix[attackerAgent,]
+  
+  #calculate attack rank-- less likely to attack group members, and lower AV than you
+  attackRank <- (1 - groupVals) * assocVals * 1/(1+exp(-50*(attackerAV-assocVals)))
 
-          }
-          
-        }
-        
-      }
-      
-    }
-    
-    return(focalAttackMatrix)
+  #own rank should be NA
+  attackRank[attackerAgent] <- NA
+  
+  #choose to attack low group agent with lower AV than you
+  victim <- order(-attackRank)[1]
+  
+  return(victim)
+  
 }
-    
+
+
+#Dyadic Update#
+dyadicUpdate <- function(agentA, agentB, groupishMatrix, attacked){
+  
+  agentA <- as.character(agentA)
+  agentB <- as.character(agentB)
+
+  #pull agent a's prior with agent b
+  prior <- groupishMatrix[agentA,agentB]
+
+  if(attacked == 1){
+
+    #there was an attack
+    update <- (prior*probAttackGroup)/((prior*probAttackGroup)+(1-prior)*probAttackNon)
+
+  } else if(attacked == 0){
+
+    #there was not an attack
+    update <- (prior*(1-probAttackGroup))/((prior*(1-probAttackGroup))+(1-prior)*(1-probAttackNon))
+
+  }
+
+  return(update)
+
+}
+
+
 
 #Transitive Inference#
-transUpdate <- function(agent, agentsDF, pursuitMatrix, focalAttackMatrix, groupishMatrix){
+transUpdate <- function(agent, agentsDF, focalAttackMatrix, groupishMatrix){
   
   #make the attack matrix diagonal NA
   diag(focalAttackMatrix) <- NA
+  
+  agent <- as.character(agent)
+  
+  # if (is.null(rownames(groupishMatrix))) {
+  #   dimnames(groupishMatrix) <- list(rownames(agentsDF), rownames(agentsDF))
+  # }
+  
   
   #get the prims they use
   primCols <- c("alliance", "generalization", "displacement", "defense")
   primStrat <- primCols[agentsDF[agent, primCols] == 1]
   
   #vector of agents that focal agent attacked
-  sentAttacks <- which(focalAttackMatrix[agent,] == 1)
+  sentAttacks <- which(focalAttackMatrix[as.character(agent),] == 1)
   
   #vector of agents that attacked focal agent 
-  recAttacks <- which(focalAttackMatrix[,agent] == 1) 
+  recAttacks <- which(focalAttackMatrix[,as.character(agent)] == 1) 
   
   #vector that will hold those who made contingent attacks
-  continUpdate <- c()
+  posUpdate <- c()
   
   #vector that will hold those who made initial attacks
-  initUpdate <- c()
-  
-  #everyone else
   negUpdate <- c()
   
   #Alliance#
   #focal agent asks: who else attacked the agents I attacked?
   if("alliance" %in% primStrat && length(sentAttacks) > 0){
     subMat <- focalAttackMatrix[, sentAttacks, drop = FALSE]
-    continUpdate <- c(continUpdate, which(subMat == 2, arr.ind = TRUE)[, "row"])
-    initUpdate <- c(initUpdate, which(subMat == 1, arr.ind = TRUE)[, "row"])
+    posUpdate <- c(posUpdate, which(subMat == 1, arr.ind = TRUE)[, "row"])
     negUpdate <- c(negUpdate, which(subMat == 0, arr.ind = TRUE)[, "row"])
   }
   
@@ -352,8 +254,7 @@ transUpdate <- function(agent, agentsDF, pursuitMatrix, focalAttackMatrix, group
   #focal agent asks: did the agents I attacked attack the agents I pursued?
   if("displacement" %in% primStrat && length(sentAttacks) > 0){
     subMat <- focalAttackMatrix[sentAttacks, , drop = FALSE]
-    continUpdate <- c(continUpdate, which(subMat == 2, arr.ind = TRUE)[, "col"])
-    initUpdate <- c(initUpdate, which(subMat == 1, arr.ind = TRUE)[, "col"])
+    posUpdate <- c(posUpdate, which(subMat == 1, arr.ind = TRUE)[, "col"])
     negUpdate <- c(negUpdate, which(subMat == 0, arr.ind = TRUE)[, "col"])
   }
   
@@ -361,8 +262,7 @@ transUpdate <- function(agent, agentsDF, pursuitMatrix, focalAttackMatrix, group
   #focal agent asks: who attacked the agents who attacked me?
   if("defense" %in% primStrat && length(recAttacks) > 0){
     subMat <- focalAttackMatrix[, recAttacks, drop = FALSE]
-    continUpdate <- c(continUpdate, which(subMat == 2, arr.ind = TRUE)[, "row"])
-    initUpdate <- c(initUpdate, which(subMat == 1, arr.ind = TRUE)[, "row"])
+    posUpdate <- c(posUpdate, which(subMat == 1, arr.ind = TRUE)[, "row"])
     negUpdate <- c(negUpdate, which(subMat == 0, arr.ind = TRUE)[, "row"])
   }
   
@@ -370,33 +270,27 @@ transUpdate <- function(agent, agentsDF, pursuitMatrix, focalAttackMatrix, group
   #focal agent asks: who else did the agents who attacked me attack?
   if("generalization" %in% primStrat && length(recAttacks) > 0){
     subMat <- focalAttackMatrix[recAttacks, , drop = FALSE]
-    continUpdate <- c(continUpdate, which(subMat == 2, arr.ind = TRUE)[, "col"])
-    initUpdate <- c(initUpdate, which(subMat == 1, arr.ind = TRUE)[, "col"])
+    posUpdate <- c(posUpdate, which(subMat == 1, arr.ind = TRUE)[, "col"])
     negUpdate <- c(negUpdate, which(subMat == 0, arr.ind = TRUE)[, "col"])
   }
   
+  posUpdate <- rownames(focalAttackMatrix)[posUpdate]
+  negUpdate <- rownames(focalAttackMatrix)[negUpdate]
+
+
   #remove self
-  continUpdate <- continUpdate[continUpdate != agent]
-  initUpdate <- initUpdate[initUpdate != agent]
+  posUpdate <- posUpdate[posUpdate != agent]
   negUpdate <- negUpdate[negUpdate != agent]
+
   
   #update for each occurrence
   
-  #contingent update (increase group prob)
-  if(length(contin) > 0){
-    for(agentName in negUpdate){
-      prior <- groupishMatrix[agent, agentName]
-      num <- prior * (1 - probAttackNon)
-      groupishMatrix[agent, agentName] <- num / (num + (1 - prior) * (1 - probAttackEnemy))
-    }
-  }
-  
-  #initial update (increase group prob)
+  #pos update (increase group prob)
   if(length(posUpdate) > 0){
     for(agentName in posUpdate){
       prior <- groupishMatrix[agent, agentName]
       num <- prior * probAttackNon 
-      groupishMatrix[agent, agentName] <- num / (num + (1 - prior) * probAttackEnemy)
+      groupishMatrix[agent, agentName] <- num / (num + (1 - prior) * probAttackGroup)
     }
   }
   
@@ -405,43 +299,16 @@ transUpdate <- function(agent, agentsDF, pursuitMatrix, focalAttackMatrix, group
     for(agentName in negUpdate){
       prior <- groupishMatrix[agent, agentName]
       num <- prior * (1 - probAttackNon)
-      groupishMatrix[agent, agentName] <- num / (num + (1 - prior) * (1 - probAttackEnemy))
+      groupishMatrix[agent, agentName] <- num / (num + (1 - prior) * (1 - probAttackGroup))
+      
     }
+    
   }
-  
-  
-  
-  return(groupishMatrix)
+
+  return(groupishMatrix[agent,])
   
 }
 
-#############
-
-
-#dyadic-- there was an attack
-(prior*probAttackGroup)/((prior*probAttackGroup)+(1-prior)*probAttackNon)
-
-#dyadic-- there was not an attack
-(prior*(1-probAttackGroup))/((prior*(1-probAttackGroup))+(1-prior)*(1-probAttackNon))
-
-#contingent fulfilled (increases G by a lot).....prob: if there was any at all, u know they are in group
-(prior*0.5)/((prior*0.5)+(1-prior)*0)
-
-#initial prim was fulfilled (increase G less)
-
-
-#prim was not fulfilled (decrease G)
-(prior*(1-probAttackNon))/((prior*(1-probAttackNon))+(1-prior)*(1-probAttackNon))
-
-
-#############
-
-
-#note that here I'm using a 2 to indicate the round 2 attacks. that way, the two agents involved
-#in the attack are able to see that that happened to prevent a double attack, while obscuring 
-#these round 2 attacks from third parties (only subset attackMat == 1)
-###might be interesting to keep the 2s and allow agents to distinguish contingent attacks,
-#but for now just turning the 2s into 1s once everyone is done.
 
 
 
@@ -550,10 +417,6 @@ reproduce <- function(agentDF, selStrength, n){
 #   "generation" = rep(1:generations),
 #   "primCombo" = rep(primCombos))
 
-
-resultsList <- list()
-counter <- 1
-
 # START #
 
 for (m in 1:modelLoops) {
@@ -572,13 +435,13 @@ for (m in 1:modelLoops) {
     #generate association mat so agents see each other's av a bit differently
     associationMat <- makeAssociationMat(agents, 0.10)
     
-    #matrix that holds each agent's perceived enemy status with each other agent
+    #matrix that holds each agent's perceived group status with each other agent
     groupishMat <- matrix((numPursuits / (popSize-1)), nrow = popSize, ncol = popSize)
     diag(groupishMat) <- NA
+    agentIDs <- rownames(agents)
+    dimnames(groupishMat) <- list(agentIDs, agentIDs)
+
     
-    #this is just so i can see what's going on; not referenced
-    groupishMatList <- list()
-  
     # #pursuit matrix list of noncumulative interactions
     #  pursuitMat <- matrix(0, nrow = popSize, ncol = popSize)
     #  diag(pursuitMat) <- NA
@@ -593,9 +456,15 @@ for (m in 1:modelLoops) {
     
     for (r in 1:rounds) {
       
+      ## PURSUE ##
+      
       #make the empty new pursuit matrix
       pursuitMat <- matrix(0, nrow = popSize, ncol = popSize)
       diag(pursuitMat) <- NA
+      
+      #round the groupish vals in the mat
+      groupishMat <- round(groupishMat, digits = 4)
+      diag(groupishMat) <- NA
       
       #each agent chooses k other agents to pursue
       for (a in 1:popSize) {
@@ -604,7 +473,7 @@ for (m in 1:modelLoops) {
         groupVals <- groupishMat[a, ]
         
         #so it doesn't reach 0
-        
+        groupVals[groupVals == 0] <- 0.001
         
         #pull others' association values from the perspective of a
         assocVals <- associationMat[a, ]
@@ -627,63 +496,126 @@ for (m in 1:modelLoops) {
       pursuitMatList[[r]] <- pursuitMat 
       
       
-     # ROUND 1 ATTACKS #
+      ## FIGHT ##
       
-      #convert pursuit mat into the attack probabilities
-      attackProbs <- pursuitMat
-      attackProbs <- ifelse(attackProbs == 1, probAttackGroup, probAttackNon)
+      #make a matrix to hold all of the attacks
+      #bigAttackMat <- matrix(0, nrow = popSize, ncol = popSize)
       
-      #now agents decide whether to attack each other agent
-      attackMat <- matrix(rbinom(popSize^2, 1, attackProbs), nrow = popSize)
+      #diag should be NA
+      #diag(bigAttackMat) <- NA
       
+      #start vector of all agents who haven't been sampled yet
+      fightingLine <- c(1:popSize)
       
-      # ROUND 2 ATTACKS #
-      
-      for(a in 1:agents){
+      #make new groupishMat to store new updates
+      #groupishMatFuture <- groupishMat
+
+      #each agent will now pick fights with others
+      while (length(fightingLine) > 0) {
         
-        #agent's pursuers make contingent attacks, stored in a mat that only the agent can see
-        focalAgentMatrix <- contingentAttack(a, agents, pursuitMat, attackMat)
+        #randomly select agent to make an attack
+        attacker <- sample(fightingLine,1) #make sure the indexing is right
+        
+        #have agent select victim
+        defender <- chooseVictim(attacker, agents, groupishMat, associationMat)
+        
+        # ALLY RECRUITMENT #
+        
+        #focal agent recruits other atackers
+        attackers <- which(pursuitMat[,attacker] == 1)
+        
+        #victim recruits other defenders
+        defenders <- which(pursuitMat[,defender] == 1)
+        
+        #make vec containing all participants
+        ring <- unique(c(attacker, defender, attackers, defenders))
+        
+        #make a matrix to store attacks
+        attackMat <- matrix(nrow = length(ring), ncol = length(ring))
+        
+        #name them the agent names
+        rownames(attackMat) <- ring
+        colnames(attackMat) <- ring
+        
+        #add the initial attack (SHOULD THERE BE??)
+        #attackMat[as.character(attacker),as.character(defender)] <- 1
+        
+        #loop through and give everyone option of attacking someone else
+        for(a in ring){
+          
+          #loop through each other agent and decide whether or not to attack 
+          for (b in colnames(attackMat)) {
+            
+            #skip agent's own column
+            if (as.character(b) == as.character(a)) next 
+            
+            #find whether a pursues b
+            probAttack <- ifelse(pursuitMat[a,as.numeric(b)] == 1, probAttackGroup, probAttackNon)
+              
+            #do they attack or nah
+            attackMat[as.character(a),as.character(b)] <- rbinom(1, 1, probAttack)
+            
+          }
+          
+        }
+        
+        #dyadic update
+        for (agentB in rownames(attackMat)) {
+          
+          if (agentB == as.character(attacker))
+            
+            next
+          
+          attacked <- attackMat[agentB, as.character(attacker)]
+          
+          groupishMat[as.character(attacker), agentB] <- dyadicUpdate(attacker, agentB, groupishMat, attacked)
+        }
         
         
-        #agent updates groupishness
-        groupishMat
+        #focal agent makes transitive update
+        groupishMat[attacker, ] <- transUpdate(attacker, agents, attackMat, groupishMat)
         
+        ## WINNER ##
+        #who wins the fight??
         
+        #put attackers and defenders together
+        attackersAll <- c(attacker, attackers)
+        defendersAll <- c(defender, defenders)
         
+        #make character so we can get col names
+        colsD <- as.character(defendersAll)
+        colsA <- as.character(attackersAll)
         
+        #get list of whoever attacked attackers
+        attackedA <- which(attackMat[, colsA, drop = FALSE] == 1, arr.ind = TRUE)
+        attackedA <- rownames(attackMat)[attackedA[, "row"]]
         
+        #get list of whoever attacked defenders
+        attackedD <- which(attackMat[, colsD, drop = FALSE] == 1, arr.ind = TRUE)
+        attackedD <- rownames(attackMat)[attackedD[, "row"]]
+        
+        #HAVING MANY ALLIES MIGHT BACKFIRE; PROBABILISTICALLY LIKELIER TO ATTACK EACH OTHER
+
+        #get the total power of the attackers
+        powerAttackers <- sum(agents$av[as.numeric(attackedD)])
+        
+        #get the total power of the defenders
+        powerDefenders <- sum(agents$av[as.numeric(attackedA)])
+        
+        #prob of attackers winning
+        pWinA <- 1/(1+exp(-50*(powerAttackers-powerDefenders)))
+        
+        #do the attackers win?
+        winner <- ifelse(rbinom(1,1,pWinA) == 1, attacker, defender)
+        
+        #give spoils to the winner (initial attacker or intial defender)
+        agents$payoff[winner] <- agents$payoff[winner] + ifelse(winner == attacker, agents$av[defender], agents$av[attacker])
+        
+        #update
+        fightingLine <- fightingLine[fightingLine != attacker]
         
       }
-    
       
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-
-  
-     # ROUND 2 ATTACKS #
-      
-      # #each agent looks at who their pursuits attacked/were attacked by, and complete triangle
-      # for(a in sample(1:popSize)){
-      #   
-      #   #complete attack triangles
-      #   attackMat <- contingentAttack(a, attackMat, pursuitMat)
-      #     
-      # }
-      # 
-      # 
-      # #once every agent did contingent attacks, rebinarize the matrix
-      # attackMat[attackMat == 2] <- 1
-      # 
-      # print(mean(rowSums(attackMat, na.rm = T)))
-      #   
       
       # GAME #
       
@@ -723,36 +655,8 @@ for (m in 1:modelLoops) {
       #     
       #   }
       #   
-      # }
-      
-      # UPDATE INIMITY # 
+      # 
 
-      #calculate enmity based on last round's direct attacks
-      
-      #bayesian updating when there was an attack
-      num1 <- enemyMat * probAttackEnemy
-      den1 <- num1 + (1 - enemyMat) * probAttackNon
-      
-      #bayesian updating when there was NOT an attack
-      num0 <- enemyMat * (1 - probAttackEnemy)
-      den0 <- num0 + (1 - enemyMat) * (1 - probAttackNon)
-      
-      #update the enemy matrix
-      enemyMat <- ifelse(t(attackMat) == 1, num1 / den1, num0 / den0)
-      
-      #calculate enmity transitively
-      
-      #for each agent
-      for(a in 1:popSize){
-        
-        #update enmity with others based on their contingent attacks
-        enemyMat <- transUpdate(a, agents, pursuitMat, attackMat, enemyMat)
-        
-      }
-      
-      enemyMat <- round(enemyMat, digits = 5)
-      
-      enemyMatList[[r]] <- enemyMat
       
       
     } #round
@@ -840,12 +744,16 @@ networkMat <- enemyMat
 networkMat <- round(networkMat, digits = 0)
 #networkMat <- ifelse(networkMat == 1,0,1)
 #friendsMatrix <- friendsMatrix * t(friendsMatrix)
-diag(networkMat) <- 0
+diag(recipMat) <- 0
 
-networkPlot <- graph_from_adjacency_matrix(networkMat, diag = F,  mode = "max")
+recipMat <- pursuitMat*t(pursuitMat)
+
+
+networkPlot <- graph_from_adjacency_matrix(recipMat, diag = F,  mode = "max")
 
 plot(networkPlot, arrow.size = 0.2, width = 0.5)
 
+count_max_cliques(networkPlot, min = 3)
 
 ##########
 
